@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check Stock งาน Screen</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--ink:#14283a;--bg:#eef2f4;--card:#fff;--done:#0b7a55;--wait:#b45f00}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,"Noto Sans Thai",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:620px;margin:auto;padding:14px}
+h1{font-size:1.25rem}
+nav{display:flex;gap:6px;margin-bottom:12px}
+button,input{font:inherit;padding:12px;border-radius:8px;border:2px solid #b9c5ce;background:var(--card);color:var(--ink)}
+nav button,.full{flex:1;width:100%}
+.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+input{width:100%;margin:10px 0}
+#lot{font-size:1.8rem;font-weight:700;text-align:center}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}
+.pick button{padding:22px 8px;font-weight:700}
+.pick .on[data-s="สกรีน R แล้ว"]{background:var(--done);border-color:var(--done)}
+.pick .on[data-s="รอสกรีน R"]{background:var(--wait);border-color:var(--wait)}
+table{width:100%;border-collapse:collapse;background:var(--card);margin-top:10px}
+th,td{padding:10px 8px;border-bottom:1px solid #dde4e8;text-align:left;overflow-wrap:anywhere}
+#msg{min-height:1.5em;font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>Check Stock งาน Screen</h1>
+<nav><button id="t1" class="on">สแกนงาน</button><button id="t2">ข้อมูล Realtime</button></nav>
+
+<section id="p1">
+  <div id="reader"></div>
+  <button class="full" id="cam">เปิดกล้องสแกน</button>
+  <label for="lot">เลข Lot</label>
+  <input id="lot" placeholder="สแกนหรือพิมพ์เลข Lot" autocomplete="off">
+  <div>ตำแหน่งงานปัจจุบัน</div>
+  <div class="pick">
+    <button data-s="สกรีน R แล้ว">สกรีน R แล้ว</button>
+    <button data-s="รอสกรีน R">รอสกรีน R</button>
+  </div>
+  <button class="full on" id="save">บันทึก</button>
+  <p id="msg" role="status"></p>
+</section>
+
+<section id="p2" hidden>
+  <div id="sum"></div>
+  <input id="q" placeholder="ค้นหาเลข Lot">
+  <button class="full" id="xls">ดาวน์โหลด Excel</button>
+  <table><thead><tr><th>ลำดับ</th><th>เลข Lot</th><th>ตำแหน่งงานปัจจุบัน</th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+</main>
+<script>
+// วาง URL ของ Web App (ลงท้าย /exec) ตรงนี้ ถ้าเว้นว่าง = โหมดทดลอง เก็บในเครื่องนี้เท่านั้น
+const API_URL = "https://script.google.com/macros/s/AKfycbzqjyAW7qBmj-h9fRxLXE58e-Ahp67UokCmNQI76IC0sdiWW7vuA1ML2nxNhiEYoxlI/exec";
+
+const $ = id => document.getElementById(id);
+let status = "", data = [], scanner = null, busy = false;
+const say = t => $("msg").textContent = t;
+
+async function api(body){
+  if(!API_URL){
+    let d = JSON.parse(localStorage.getItem("stock") || "[]");
+    if(body){
+      const r = d.find(x => x.lot === body.lot);
+      r ? r.status = body.status : d.push(body);
+      localStorage.setItem("stock", JSON.stringify(d));
+    }
+    return d;
+  }
+  const res = await fetch(API_URL, body ? {method:"POST", body:JSON.stringify(body)} : {cache:"no-store"});
+  const j = await res.json();
+  if(!j.ok) throw new Error(j.error);
+  return j.rows;
+}
+
+function render(){
+  const q = $("q").value.trim().toLowerCase();
+  $("rows").replaceChildren(...data.map((r,i) => [r,i+1])
+    .filter(([r]) => r.lot.toLowerCase().includes(q))
+    .map(([r,n]) => {
+      const tr = document.createElement("tr");
+      [n, r.lot, r.status].forEach(v => tr.insertCell().textContent = v);
+      tr.cells[2].style.color = r.status === "รอสกรีน R" ? "var(--wait)" : "var(--done)";
+      return tr;
+    }));
+  const done = data.filter(r => r.status === "สกรีน R แล้ว").length;
+  const info = `ทั้งหมด ${data.length} Lot, สกรีนแล้ว ${done}, รอสกรีน ${data.length-done}`;
+  $("sum").textContent = API_URL ? info : info + " (โหมดทดลอง)";
+}
+
+async function load(){
+  try{ data = await api(); render(); }
+  catch(e){ $("sum").textContent = "โหลดข้อมูลไม่ได้ ตรวจสอบอินเทอร์เน็ตและ API_URL"; }
+}
+setInterval(() => { if(!$("p2").hidden) load(); }, 5000);
+
+[1,2].forEach(n => $("t"+n).onclick = () => {
+  [1,2].forEach(m => { $("p"+m).hidden = m !== n; $("t"+m).classList.toggle("on", m === n); });
+  if(n === 2){ stopCam(); load(); }
+});
+
+document.querySelectorAll(".pick button").forEach(b => b.onclick = () => {
+  status = b.dataset.s;
+  document.querySelectorAll(".pick button").forEach(x => x.classList.toggle("on", x === b));
+});
+
+async function stopCam(){
+  if(!scanner) return;
+  const s = scanner; scanner = null;
+  try{ await s.stop(); s.clear(); }catch(e){}
+  $("cam").textContent = "เปิดกล้องสแกน";
+}
+$("cam").onclick = async () => {
+  if(scanner) return stopCam();
+  try{
+    scanner = new Html5Qrcode("reader");
+    await scanner.start({facingMode:"environment"}, {fps:10, qrbox:{width:260,height:120}}, text => {
+      $("lot").value = text.trim();
+      navigator.vibrate?.(100);
+      say("สแกนได้ Lot " + text.trim());
+      stopCam();
+    });
+    $("cam").textContent = "ปิดกล้อง";
+  }catch(e){ scanner = null; say("เปิดกล้องไม่ได้ ต้องเปิดผ่าน https และอนุญาตกล้อง"); }
+};
+
+$("save").onclick = async () => {
+  const lot = $("lot").value.trim();
+  if(busy) return;
+  if(!lot) return say("ยังไม่มีเลข Lot");
+  if(!status) return say("กรุณาเลือกตำแหน่งงาน");
+  busy = true; say("กำลังบันทึก...");
+  try{
+    data = await api({lot, status});
+    say(`บันทึกแล้ว: ${lot} = ${status}`);
+    $("lot").value = ""; $("lot").focus();
+  }catch(e){ say("บันทึกไม่สำเร็จ กรุณากดบันทึกอีกครั้ง"); }
+  busy = false;
+};
+$("q").oninput = render;
+
+$("xls").onclick = async () => {
+  await load();
+  const ws = XLSX.utils.aoa_to_sheet([["ลำดับ","เลข Lot","ตำแหน่งงานปัจจุบัน"], ...data.map((r,i) => [i+1, r.lot, r.status])]);
+  ws["!cols"] = [{wch:8},{wch:24},{wch:24}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Stock");
+  XLSX.writeFile(wb, `stock-screen-${new Date().toLocaleDateString("sv")}.xlsx`);
+};
+</script>
+</body>
+</html>
